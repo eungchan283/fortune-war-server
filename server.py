@@ -1,0 +1,147 @@
+import socketio
+import eventlet
+import random
+
+# 서버 객체 생성 (누구나 접속할 수 있도록 cors 허용)
+sio = socketio.Server(cors_allowed_origins='*')
+app = socketio.WSGIApp(sio)
+
+# 생성된 방들을 관리할 딕셔너리
+# 구조: { "8327": { "host": sid, "guest": sid, "mode": 1, "guest_ready": False } }
+rooms = {}
+
+@sio.event
+def connect(sid, environ):
+    print(f"[접속] 새로운 사령관 통신망 연결: {sid}")
+
+@sio.event
+def disconnect(sid):
+    print(f"[종료] 통신망 연결 끊김: {sid}")
+    # (나중에는 여기서 누군가 나갔을 때 방을 폭파하는 로직이 추가됩니다)
+
+# 1. 방장: 방 만들기 요청
+@sio.event
+def create_room(sid):
+    # 중복되지 않는 4자리 난수 생성
+    while True:
+        code = str(random.randint(1000, 9999))
+        if code not in rooms:
+            break
+            
+    # 방 정보 초기화 (기본 모드: 1 국지전)
+    rooms[code] = {
+        "host": sid,
+        "guest": None,
+        "mode": 1,
+        "guest_ready": False
+    }
+    sio.enter_room(sid, code) # 방장을 소켓 방에 입장시킴
+    print(f"[방 생성] 방 번호 {code} (방장: {sid})")
+    
+    # 방장에게 생성된 4자리 코드를 반환
+    return {"success": True, "code": code}
+
+# 2. 참가자: 방 접속 요청
+@sio.event
+def join_room(sid, data):
+    code = str(data.get('code'))
+    
+    # 방이 존재하고, 아직 참가자가 없다면 입장 성공
+    if code in rooms and rooms[code]['guest'] is None:
+        rooms[code]['guest'] = sid
+        sio.enter_room(sid, code) # 참가자를 소켓 방에 입장시킴
+        print(f"[방 입장] 방 번호 {code}에 참가자 입장 (참가자: {sid})")
+        
+        # 방장에게 "참가자가 들어왔다"고 알림
+        sio.emit('guest_joined', room=rooms[code]['host'])
+        
+        # 참가자에게는 "접속 성공"과 "현재 설정된 모드"를 반환
+        return {"success": True, "mode": rooms[code]['mode']}
+    else:
+        return {"success": False, "msg": "방 번호가 틀렸거나 이미 꽉 찬 방입니다."}
+
+# 3. 방장: 모드 변경
+@sio.event
+def change_mode(sid, data):
+    code = data.get('code')
+    mode = data.get('mode')
+    
+    # 요청한 사람이 진짜 방장이 맞는지 확인
+    if code in rooms and rooms[code]['host'] == sid:
+        rooms[code]['mode'] = mode
+        rooms[code]['guest_ready'] = False # 모드가 바뀌면 준비 상태 강제 해제
+        print(f"[모드 변경] 방 번호 {code} -> 모드 {mode}로 변경됨")
+        
+        # 참가자에게 바뀐 모드와 레디 해제 상태를 알림
+        sio.emit('room_updated', {"mode": mode, "guest_ready": False}, room=code)
+
+# 4. 참가자: Ready 상태 변경
+@sio.event
+def toggle_ready(sid, data):
+    code = data.get('code')
+    is_ready = data.get('is_ready')
+    
+    # 요청한 사람이 참가자가 맞는지 확인
+    if code in rooms and rooms[code]['guest'] == sid:
+        rooms[code]['guest_ready'] = is_ready
+        print(f"[준비 상태] 방 번호 {code} -> 참가자 Ready: {is_ready}")
+        
+        # 방장에게 참가자의 레디 상태를 알림
+        sio.emit('ready_updated', {"guest_ready": is_ready}, room=rooms[code]['host'])
+
+# 5. 방장: 게임 Start!
+@sio.event
+def start_game(sid, data):
+    code = data.get('code')
+    
+    if code in rooms and rooms[code]['host'] == sid:
+        # 참가자가 레디를 했는지 최종 확인
+        if rooms[code]['guest_ready']:
+            print(f"[게임 시작] 방 번호 {code} 작전 개시!")
+            # 방 안의 모두(방장, 참가자)에게 게임 시작 신호를 보냄!
+            sio.emit('game_started', {"mode": rooms[code]['mode']}, room=code)
+            return {"success": True}
+        else:
+            return {"success": False, "msg": "참가자가 아직 준비되지 않았습니다."}
+# 6. 인게임: 참가자 & 방장 카드 제출 및 교환
+@sio.event
+def submit_placement(sid, data):
+    code = data.get('code')
+    zones = data.get('zones')
+    penalties = data.get('penalties') # 현재 가지고 있는 페널티 정보도 같이 보냄
+    
+    if code in rooms:
+        # 방 정보에 'placements' 보관함이 없으면 만들기
+        if 'placements' not in rooms[code]:
+            rooms[code]['placements'] = {}
+            
+        # 보관함에 내 카드와 페널티 저장
+        rooms[code]['placements'][sid] = {
+            'zones': zones,
+            'penalties': penalties
+        }
+        print(f"[전투] 방 {code} - {sid}님 작전 배치 완료")
+        
+        # 만약 보관함에 2명의 데이터가 모두 모였다면? -> 양쪽으로 결과를 쏴줌!
+        if len(rooms[code]['placements']) == 2:
+            print(f"[전투] 방 {code} - 양측 배치 완료! 결과 전송")
+            sio.emit('round_result', rooms[code]['placements'], room=code)
+            
+            # 다음 라운드를 위해 보관함 비우기
+            rooms[code]['placements'] = {}
+        else:
+            # 아직 나 혼자만 제출했다면, 상대방에게 "상대가 배치를 끝냈어!"라고 살짝 알림
+            sio.emit('opponent_submitted', room=code, skip_sid=sid)
+# [server.py 맨 아래 if __name__ == '__main__': 부분을 이렇게 바꿔주세요]
+if __name__ == '__main__':
+    import os
+    # 클라우드 서비스가 제공하는 포트 번호를 사용하고, 없으면 5000번을 씁니다.
+    port = int(os.environ.get("PORT", 5000))
+    
+    print("=======================================")
+    print(f"Fortune War 중앙 통신 서버 가동 시작...")
+    print(f"포트 {port}번에서 대기 중입니다.")
+    print("=======================================")
+    
+    # 0.0.0.0으로 열어야 외부 접속을 받아들일 수 있습니다.
+    eventlet.wsgi.server(eventlet.listen(('0.0.0.0', port)), app)
