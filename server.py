@@ -17,7 +17,24 @@ def connect(sid, environ):
 @sio.event
 def disconnect(sid):
     print(f"[종료] 통신망 연결 끊김: {sid}")
-    # (나중에는 여기서 누군가 나갔을 때 방을 폭파하는 로직이 추가됩니다)
+    
+    # 현재 서버에 생성된 모든 방을 돌며 나간 사람(sid)이 있는지 찾습니다.
+    for code, room in list(rooms.items()):
+        if room['host'] == sid or room['guest'] == sid:
+            # 상대방(전장에 남아있는 사령관)의 ID를 찾습니다.
+            opponent_sid = room['guest'] if room['host'] == sid else room['host']
+            
+            if opponent_sid:
+                # 📢 남아있는 사람에게 '부전승' 판결을 내립니다.
+                sio.emit('game_result_by_exit', {
+                    "result": "win",
+                    "msg": "상대방의 통신이 두절되어\n부전승 처리되었습니다!"
+                }, room=opponent_sid)
+            
+            # 유령 방이 되지 않도록 서버 메모리에서 방 정보를 삭제합니다.
+            del rooms[code]
+            print(f"[폭파] 방 {code} - 유저 이탈로 인한 승패 처리 및 방 삭제")
+            break
 
 # 1. 방장: 방 만들기 요청
 @sio.event
