@@ -38,7 +38,7 @@ def disconnect(sid):
 
 # 1. 방장: 방 만들기 요청
 @sio.event
-def create_room(sid):
+def create_room(sid, data): # 🌟 (수정) 클라이언트가 보내는 data를 받도록 추가!
     # 중복되지 않는 4자리 난수 생성
     while True:
         code = str(random.randint(1000, 9999))
@@ -48,7 +48,9 @@ def create_room(sid):
     # 방 정보 초기화 (기본 모드: 1 국지전)
     rooms[code] = {
         "host": sid,
+        "host_info": data.get('my_info'), # 🌟 (추가) 방장 신상 정보 보관
         "guest": None,
+        "guest_info": None,               # 🌟 (추가) 참가자 신상 정보 들어갈 빈칸
         "mode": 1,
         "guest_ready": False
     }
@@ -58,6 +60,7 @@ def create_room(sid):
     # 방장에게 생성된 4자리 코드를 반환
     return {"success": True, "code": code}
 
+
 # 2. 참가자: 방 접속 요청
 @sio.event
 def join_room(sid, data):
@@ -66,14 +69,20 @@ def join_room(sid, data):
     # 방이 존재하고, 아직 참가자가 없다면 입장 성공
     if code in rooms and rooms[code]['guest'] is None:
         rooms[code]['guest'] = sid
+        rooms[code]['guest_info'] = data.get('my_info') # 🌟 (추가) 참가자 신상 정보 보관
+        
         sio.enter_room(sid, code) # 참가자를 소켓 방에 입장시킴
         print(f"[방 입장] 방 번호 {code}에 참가자 입장 (참가자: {sid})")
         
-        # 방장에게 "참가자가 들어왔다"고 알림
-        sio.emit('guest_joined', room=rooms[code]['host'])
+        # 🌟 1. 방장에게 "참가자가 들어왔다"며 참가자 정보를 통째로 쏴줌!
+        sio.emit('guest_joined', {'guest_info': rooms[code]['guest_info']}, room=rooms[code]['host'])
         
-        # 참가자에게는 "접속 성공"과 "현재 설정된 모드"를 반환
-        return {"success": True, "mode": rooms[code]['mode']}
+        # 🌟 2. 참가자에게 "접속 성공"과 "현재 모드", 그리고 "방장의 정보"를 반환!
+        return {
+            "success": True, 
+            "mode": rooms[code]['mode'],
+            "host_info": rooms[code]['host_info'] # 방장 정보 전달
+        }
     else:
         return {"success": False, "msg": "방 번호가 틀렸거나 이미 꽉 찬 방입니다."}
 
