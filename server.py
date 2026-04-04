@@ -14,11 +14,18 @@ rooms = {}
 def connect(sid, environ):
     print(f"[접속] 새로운 사령관 통신망 연결: {sid}")
 # 🌟 (추가) 리매치 시 서로의 변경된 승률/계급 정보를 교환해주는 통신망
+
 @sio.event
 def refresh_profile(sid, data):
     room_code = data.get('code')
     info = data.get('info')
-    if room_code:
+    if room_code and room_code in rooms:
+        # 🌟 (핵심 수정) 서버도 자신의 수첩(메모리)에 최신 프로필을 확실히 덮어씁니다!
+        if rooms[room_code]['host'] == sid:
+            rooms[room_code]['host_info'] = info
+        elif rooms[room_code]['guest'] == sid:
+            rooms[room_code]['guest_info'] = info
+            
         # 같은 방에 있는 '나를 제외한 상대방'에게 내 최신 프로필을 쏴줍니다!
         sio.emit('profile_refreshed', {'info': info}, room=room_code, skip_sid=sid)
 @sio.event
