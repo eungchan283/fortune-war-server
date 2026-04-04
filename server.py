@@ -177,6 +177,23 @@ def submit_placement(sid, data):
             # 아직 나 혼자만 제출했다면, 상대방에게 "상대가 배치를 끝냈어!"라고 살짝 알림
             sio.emit('opponent_submitted', room=code, skip_sid=sid)
 # [server.py 맨 아래 if __name__ == '__main__': 부분을 이렇게 바꿔주세요]
+# 7. 인게임: 항복 선언
+@sio.event
+def surrender(sid, data):
+    code = data.get('code')
+    if code in rooms:
+        # 상대방(남아있는 사령관)의 ID를 찾습니다.
+        opponent_sid = rooms[code]['guest'] if rooms[code]['host'] == sid else rooms[code]['host']
+        
+        if opponent_sid:
+            # 📢 상대방에게 찰진 항복 승리 메시지 전송!
+            sio.emit('game_result_by_exit', {
+                "result": "win",
+                "msg": "적군이 백기를 들었습니다!\n항복을 받아내어 승리했습니다!"
+            }, room=opponent_sid)
+        
+        # 🌟 (핵심) 이미 항복으로 승패가 났으니, 뒤이어 연결이 끊기더라도 '통신 두절' 메시지가 또 가지 않도록 방 상태를 바꿉니다.
+        rooms[code]['status'] = 'surrendered'
 if __name__ == '__main__':
     import os
     # 클라우드 서비스가 제공하는 포트 번호를 사용하고, 없으면 5000번을 씁니다.
