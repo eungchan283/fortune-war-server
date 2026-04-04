@@ -27,26 +27,34 @@ def disconnect(sid):
     
     # 현재 서버에 생성된 모든 방을 돌며 나간 사람(sid)이 있는지 찾습니다.
     for code, room in list(rooms.items()):
-        if room['host'] == sid or room['guest'] == sid:
-            # 상대방(전장에 남아있는 사령관)의 ID를 찾습니다.
-            opponent_sid = room['guest'] if room['host'] == sid else room['host']
-            
-            if opponent_sid:
-                # 🌟 (수정) 전투 중에 나갔을 때만 부전승을 처리합니다!
+        
+        # 🌟 케이스 1: 방장이 나간 경우 (방을 완전히 폭파합니다)
+        if room['host'] == sid:
+            if room['guest']:
                 if room.get('status') == 'playing':
-                    sio.emit('game_result_by_exit', {
-                        "result": "win",
-                        "msg": "상대방의 통신이 두절되어\n부전승 처리되었습니다!"
-                    }, room=opponent_sid)
-                # 🌟 (추가) 대기실에서 나갔을 때는 그냥 방이 터졌다고만 알립니다.
+                    sio.emit('game_result_by_exit', {"result": "win", "msg": "방장의 통신이 두절되어\n부전승 처리되었습니다!"}, room=room['guest'])
                 else:
-                    sio.emit('lobby_closed', {
-                        "msg": "상대방이 대기실에서 이탈하여\n방이 해산되었습니다."
-                    }, room=opponent_sid)
+                    sio.emit('lobby_closed', {"msg": "방장이 대기실을 떠나\n방이 해산되었습니다."}, room=room['guest'])
             
-            # 유령 방이 되지 않도록 서버 메모리에서 방 정보를 삭제합니다.
             del rooms[code]
-            print(f"[폭파] 방 {code} - 유저 이탈로 인한 승패 처리 및 방 삭제")
+            print(f"[폭파] 방 {code} - 방장 이탈로 방 삭제됨")
+            break
+            
+        # 🌟 케이스 2: 참가자가 나간 경우 (방을 유지하고 참가자 자리만 비웁니다!)
+        elif room['guest'] == sid:
+            # 1. 방장에게 참가자가 나갔음을 알립니다. (대기실 UI 갱신용)
+            sio.emit('guest_left', {"msg": "참가자가 방을 나갔습니다."}, room=room['host'])
+            
+            # 2. 만약 전투 중이었다면 방장에게 부전승 판결을 내립니다.
+            if room.get('status') == 'playing':
+                sio.emit('game_result_by_exit', {"result": "win", "msg": "적군(참가자)이 이탈하여\n부전승 처리되었습니다!"}, room=room['host'])
+                
+            # 3. 방을 폭파하지 않고, 참가자 정보만 깨끗하게 초기화합니다!
+            room['guest'] = None
+            room['guest_info'] = None
+            room['guest_ready'] = False
+            room['status'] = 'lobby' # 새로운 참가자를 받기 위해 상태를 대기실로 변경
+            print(f"[유지] 방 {code} - 참가자 이탈, 방은 계속 유지됨")
             break
 
 # 1. 방장: 방 만들기 요청
