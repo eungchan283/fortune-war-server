@@ -32,11 +32,17 @@ def disconnect(sid):
             opponent_sid = room['guest'] if room['host'] == sid else room['host']
             
             if opponent_sid:
-                # 📢 남아있는 사람에게 '부전승' 판결을 내립니다.
-                sio.emit('game_result_by_exit', {
-                    "result": "win",
-                    "msg": "상대방의 통신이 두절되어\n부전승 처리되었습니다!"
-                }, room=opponent_sid)
+                # 🌟 (수정) 전투 중에 나갔을 때만 부전승을 처리합니다!
+                if room.get('status') == 'playing':
+                    sio.emit('game_result_by_exit', {
+                        "result": "win",
+                        "msg": "상대방의 통신이 두절되어\n부전승 처리되었습니다!"
+                    }, room=opponent_sid)
+                # 🌟 (추가) 대기실에서 나갔을 때는 그냥 방이 터졌다고만 알립니다.
+                else:
+                    sio.emit('lobby_closed', {
+                        "msg": "상대방이 대기실에서 이탈하여\n방이 해산되었습니다."
+                    }, room=opponent_sid)
             
             # 유령 방이 되지 않도록 서버 메모리에서 방 정보를 삭제합니다.
             del rooms[code]
@@ -52,14 +58,15 @@ def create_room(sid, data): # 🌟 (수정) 클라이언트가 보내는 data를
         if code not in rooms:
             break
             
-    # 방 정보 초기화 (기본 모드: 1 국지전)
+    
     rooms[code] = {
         "host": sid,
-        "host_info": data.get('my_info'), # 🌟 (추가) 방장 신상 정보 보관
+        "host_info": data.get('my_info'), 
         "guest": None,
-        "guest_info": None,               # 🌟 (추가) 참가자 신상 정보 들어갈 빈칸
+        "guest_info": None,               
         "mode": 1,
-        "guest_ready": False
+        "guest_ready": False,
+        "status": "lobby"  # 🌟 (추가) 현재 방 상태를 '대기실'로 기록합니다!
     }
     sio.enter_room(sid, code) # 방장을 소켓 방에 입장시킴
     print(f"[방 생성] 방 번호 {code} (방장: {sid})")
@@ -131,6 +138,10 @@ def start_game(sid, data):
         # 참가자가 레디를 했는지 최종 확인
         if rooms[code]['guest_ready']:
             print(f"[게임 시작] 방 번호 {code} 작전 개시!")
+            
+            # 🌟 (추가) 게임이 시작되면 방의 상태를 '전투 중'으로 바꿉니다!
+            rooms[code]['status'] = "playing" 
+            
             # 방 안의 모두(방장, 참가자)에게 게임 시작 신호를 보냄!
             sio.emit('game_started', {"mode": rooms[code]['mode']}, room=code)
             return {"success": True}
